@@ -29,6 +29,7 @@ export interface SupplierPayment {
   date: string;
   notes?: string | null;
   created_at?: string;
+  advance_id?: number | null;
 }
 
 export interface SupplyInvoice {
@@ -46,10 +47,11 @@ export interface SupplyInvoice {
 
 export interface SupplierDetail extends Supplier {
   invoices: SupplyInvoice[];
+  advances: SupplierAdvance[];
+  advance_balance: number;
 }
 
-export interface CreateSupplyInvoiceData {
-  supplier_id: number;
+export interface UpdateSupplyInvoiceData {
   date: string;
   notes?: string;
   items: {
@@ -61,6 +63,22 @@ export interface CreateSupplyInvoiceData {
   }[];
 }
 
+export interface CreateSupplyInvoiceData extends UpdateSupplyInvoiceData {
+  supplier_id: number;
+}
+
+export interface AddSupplierAdvanceData {
+  supplier_id: number;
+  amount: number;
+  date: string;
+  notes?: string;
+}
+
+interface SupplierAdvance extends AddSupplierAdvanceData {
+  id: number;
+  used_amount: number;
+}
+
 export interface AddSupplierPaymentData {
   supply_invoice_id: number;
   amount: number;
@@ -68,7 +86,24 @@ export interface AddSupplierPaymentData {
   notes?: string;
 }
 
-/** Shared balance summary SQL — used by getAll and search */
+// Ignore residuals from arithmetic on SQLite REAL amounts.
+const AMOUNT_TOLERANCE = 1e-9;
+
+function writeTransaction<T>(write: () => T): T {
+  const db = getDb();
+  db.run('BEGIN');
+  let result: T;
+  try {
+    result = write();
+    db.run('COMMIT');
+  } catch (error) {
+    db.run('ROLLBACK');
+    throw error;
+  }
+  saveDb();
+  return result;
+}
+
 const BALANCE_SELECT = `
   SELECT
     s.*,
@@ -103,33 +138,12 @@ export class SupplierRepository {
 
     if (!supplier) return null;
 
-    const invoices = queryAll(`
-      SELECT
-        si.*,
-        COALESCE(SUM(sp.amount), 0) as total_paid
-      FROM supply_invoices si
-      LEFT JOIN supplier_payments sp ON sp.supply_invoice_id = si.id
-      WHERE si.supplier_id = ?
-      GROUP BY si.id
-      ORDER BY si.date DESC
-    `, [id]);
-
-    const invoicesWithDetails = (invoices as any[]).map((inv) => {
-      const items = queryAll(`
-        SELECT sii.*, m.name as merchandise_name
-        FROM supply_invoice_items sii
-        LEFT JOIN merchandise m ON m.id = sii.merchandise_id
-        WHERE sii.supply_invoice_id = ?
-      `, [inv.id]);
-
-      const payments = queryAll(`
-        SELECT * FROM supplier_payments WHERE supply_invoice_id = ? ORDER BY date DESC
-      `, [inv.id]);
-
-      return { ...inv, items, payments };
-    });
-
-    return { ...supplier, invoices: invoicesWithDetails };
+    const advances = this.getAdvances(id).reverse();
+    const advanceBalance = advances.reduce((sum, advance) => {
+      const available = advance.amount - advance.used_amount;
+      return sum + (available > AMOUNT_TOLERANCE ? available : 0);
+    }, 0);
+    return { ...supplier, invoices: this.getInvoicesBySupplier(id), advances, advance_balance: advanceBalance };
   }
 
   create(data: { name: string; phone?: string | null; address?: string | null; notes?: string | null }): { id: number } {
@@ -150,20 +164,15 @@ export class SupplierRepository {
   }
 
   delete(id: number): { success: boolean } {
-    const db = getDb();
-    const invoices = queryAll<{ id: number }>(
-      'SELECT id FROM supply_invoices WHERE supplier_id = ?',
-      [id]
-    );
-
-    for (const inv of invoices) {
-      db.run('DELETE FROM supplier_payments WHERE supply_invoice_id = ?', [inv.id]);
-      db.run('DELETE FROM supply_invoice_items WHERE supply_invoice_id = ?', [inv.id]);
-    }
-    db.run('DELETE FROM supply_invoices WHERE supplier_id = ?', [id]);
-    db.run('DELETE FROM suppliers WHERE id = ?', [id]);
-    saveDb();
-    return { success: true };
+    return writeTransaction(() => {
+      const db = getDb();
+      db.run('DELETE FROM supplier_payments WHERE supply_invoice_id IN (SELECT id FROM supply_invoices WHERE supplier_id = ?)', [id]);
+      db.run('DELETE FROM supply_invoice_items WHERE supply_invoice_id IN (SELECT id FROM supply_invoices WHERE supplier_id = ?)', [id]);
+      db.run('DELETE FROM supply_invoices WHERE supplier_id = ?', [id]);
+      db.run('DELETE FROM supplier_advances WHERE supplier_id = ?', [id]);
+      db.run('DELETE FROM suppliers WHERE id = ?', [id]);
+      return { success: true };
+    });
   }
 
   search(query: string): Supplier[] {
@@ -187,31 +196,93 @@ export class SupplierRepository {
     return `SUP-${num + 1}`;
   }
 
-  createInvoice(data: CreateSupplyInvoiceData): { id: number; invoice_number: string } {
-    const total = data.items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0);
-    const invoiceNumber = this.generateInvoiceNumber();
-    const db = getDb();
-
-    db.run(
-      'INSERT INTO supply_invoices (invoice_number, supplier_id, date, total, notes) VALUES (?, ?, ?, ?, ?)',
-      [invoiceNumber, data.supplier_id, data.date, total, data.notes ?? null]
+  private getInvoiceTotal(data: UpdateSupplyInvoiceData): number {
+    const validItems = data.items.length > 0 && data.items.every(item =>
+      (item.merchandise_id || item.custom_name?.trim()) &&
+      Number.isFinite(item.quantity) && item.quantity > 0 &&
+      Number.isFinite(item.unit_price) && item.unit_price >= 0
     );
-    const invRow = queryOne<{ id: number }>('SELECT last_insert_rowid() as id');
-    const invoiceId = invRow!.id;
+    const total = data.items.reduce((sum, item) => sum + item.quantity * item.unit_price, 0);
+    if (!data.date.trim() || !validItems || !Number.isFinite(total)) {
+      throw new Error('بيانات فاتورة التوريد غير صالحة');
+    }
+    return total;
+  }
 
-    for (const item of data.items) {
-      db.run(
+  private insertInvoiceItems(invoiceId: number, items: UpdateSupplyInvoiceData['items']): void {
+    for (const item of items) {
+      getDb().run(
         'INSERT INTO supply_invoice_items (supply_invoice_id, merchandise_id, custom_name, quantity, unit_price, unit) VALUES (?, ?, ?, ?, ?, ?)',
         [invoiceId, item.merchandise_id ?? null, item.custom_name ?? null, item.quantity, item.unit_price, item.unit ?? null]
       );
     }
+  }
 
-    saveDb();
-    return { id: invoiceId, invoice_number: invoiceNumber };
+  private requireSupplier(id: number): void {
+    if (!queryOne('SELECT id FROM suppliers WHERE id = ?', [id])) throw new Error('المورد غير موجود');
+  }
+
+  createInvoice(data: CreateSupplyInvoiceData): { id: number; invoice_number: string; advance_applied: number } {
+    const total = this.getInvoiceTotal(data);
+    return writeTransaction(() => {
+      this.requireSupplier(data.supplier_id);
+      const invoiceNumber = this.generateInvoiceNumber();
+      getDb().run(
+        'INSERT INTO supply_invoices (invoice_number, supplier_id, date, total, notes) VALUES (?, ?, ?, ?, ?)',
+        [invoiceNumber, data.supplier_id, data.date, total, data.notes ?? null]
+      );
+      const invoiceId = this.lastInsertedId();
+      this.insertInvoiceItems(invoiceId, data.items);
+      const applied = this.applyAdvances(invoiceId, total, this.getAdvances(data.supplier_id));
+      return { id: invoiceId, invoice_number: invoiceNumber, advance_applied: applied };
+    });
+  }
+
+  updateInvoice(supplierId: number, invoiceId: number, data: UpdateSupplyInvoiceData): { success: boolean } {
+    const total = this.getInvoiceTotal(data);
+    return writeTransaction(() => {
+      const db = getDb();
+      const previous = queryOne<{ total: number }>(
+        'SELECT total FROM supply_invoices WHERE id = ? AND supplier_id = ?', [invoiceId, supplierId]
+      );
+      if (!previous) {
+        throw new Error('فاتورة التوريد غير موجودة');
+      }
+      db.run(
+        'UPDATE supply_invoices SET date = ?, total = ?, notes = ? WHERE id = ?',
+        [data.date, total, data.notes ?? null, invoiceId]
+      );
+      db.run('DELETE FROM supply_invoice_items WHERE supply_invoice_id = ?', [invoiceId]);
+      this.insertInvoiceItems(invoiceId, data.items);
+
+      // Retain direct payments and keep advances only up to the revised amount due.
+      const directPayments = queryOne<{ total: number }>(
+        'SELECT COALESCE(SUM(amount), 0) AS total FROM supplier_payments WHERE supply_invoice_id = ? AND advance_id IS NULL',
+        [invoiceId]
+      )?.total ?? 0;
+      let remaining = Math.max(0, total - directPayments);
+      const allocations = queryAll<{ id: number; amount: number }>(`
+        SELECT sp.id, sp.amount
+        FROM supplier_payments sp
+        JOIN supplier_advances sa ON sa.id = sp.advance_id
+        WHERE sp.supply_invoice_id = ?
+        ORDER BY sa.date, sa.id, sp.id
+      `, [invoiceId]);
+      for (const allocation of allocations) {
+        if (remaining <= AMOUNT_TOLERANCE) {
+          db.run('DELETE FROM supplier_payments WHERE id = ?', [allocation.id]);
+        } else if (allocation.amount - remaining > AMOUNT_TOLERANCE) {
+          db.run('UPDATE supplier_payments SET amount = ? WHERE id = ?', [remaining, allocation.id]);
+        }
+        remaining -= allocation.amount;
+      }
+      if (total > previous.total) this.applyAdvances(invoiceId, remaining, this.getAdvances(supplierId));
+      return { success: true };
+    });
   }
 
   getInvoicesBySupplier(supplierId: number): SupplyInvoice[] {
-    const invoices = queryAll(`
+    const invoices = queryAll<SupplyInvoice>(`
       SELECT
         si.*,
         COALESCE(SUM(sp.amount), 0) as total_paid
@@ -222,29 +293,101 @@ export class SupplierRepository {
       ORDER BY si.date DESC
     `, [supplierId]);
 
-    return (invoices as any[]).map((inv) => {
-      const items = queryAll(`
+    return invoices.map((inv) => {
+      const items = queryAll<SupplyInvoiceItem>(`
         SELECT sii.*, m.name as merchandise_name
         FROM supply_invoice_items sii
         LEFT JOIN merchandise m ON m.id = sii.merchandise_id
         WHERE sii.supply_invoice_id = ?
+        ORDER BY sii.id
       `, [inv.id]);
 
-      const payments = queryAll(`
-        SELECT * FROM supplier_payments WHERE supply_invoice_id = ? ORDER BY date DESC
-      `, [inv.id]);
-
-      return { ...inv, items, payments };
+      return { ...inv, items, payments: this.getPaymentsByInvoice(inv.id) };
     });
   }
 
   deleteInvoice(id: number): { success: boolean } {
+    return writeTransaction(() => {
+      const db = getDb();
+      db.run('DELETE FROM supplier_payments WHERE supply_invoice_id = ?', [id]);
+      db.run('DELETE FROM supply_invoice_items WHERE supply_invoice_id = ?', [id]);
+      db.run('DELETE FROM supply_invoices WHERE id = ?', [id]);
+      return { success: true };
+    });
+  }
+
+  addAdvance(data: AddSupplierAdvanceData): { id: number; applied_to_existing: number } {
+    if (!Number.isFinite(data.amount) || data.amount <= 0 || !data.date.trim()) {
+      throw new Error('بيانات الدفعة المقدمة غير صالحة');
+    }
+    return writeTransaction(() => {
+      this.requireSupplier(data.supplier_id);
+      getDb().run(
+        'INSERT INTO supplier_advances (supplier_id, amount, date, notes) VALUES (?, ?, ?, ?)',
+        [data.supplier_id, data.amount, data.date, data.notes ?? null]
+      );
+      const id = this.lastInsertedId();
+      const advance = { ...data, id, used_amount: 0 };
+      const openInvoices = queryAll<{ id: number; remaining: number }>(`
+        SELECT si.id, si.total - COALESCE(SUM(sp.amount), 0) AS remaining
+        FROM supply_invoices si
+        LEFT JOIN supplier_payments sp ON sp.supply_invoice_id = si.id
+        WHERE si.supplier_id = ?
+        GROUP BY si.id
+        HAVING remaining > 0
+        ORDER BY si.date, si.id
+      `, [data.supplier_id]);
+      for (const invoice of openInvoices) {
+        this.applyAdvances(invoice.id, invoice.remaining, [advance]);
+        if (advance.amount - advance.used_amount <= AMOUNT_TOLERANCE) break;
+      }
+      return { id, applied_to_existing: advance.used_amount };
+    });
+  }
+
+  deleteAdvance(id: number): { success: boolean } {
     const db = getDb();
-    db.run('DELETE FROM supplier_payments WHERE supply_invoice_id = ?', [id]);
-    db.run('DELETE FROM supply_invoice_items WHERE supply_invoice_id = ?', [id]);
-    db.run('DELETE FROM supply_invoices WHERE id = ?', [id]);
-    saveDb();
-    return { success: true };
+    db.run(`
+      DELETE FROM supplier_advances
+      WHERE id = ? AND NOT EXISTS (SELECT 1 FROM supplier_payments WHERE advance_id = ?)
+    `, [id, id]);
+    const success = db.getRowsModified() > 0;
+    if (success) saveDb();
+    return { success };
+  }
+
+  private getAdvances(supplierId: number): SupplierAdvance[] {
+    return queryAll<SupplierAdvance>(`
+      SELECT sa.*, COALESCE(SUM(sp.amount), 0) AS used_amount
+      FROM supplier_advances sa
+      LEFT JOIN supplier_payments sp ON sp.advance_id = sa.id
+      WHERE sa.supplier_id = ?
+      GROUP BY sa.id
+      ORDER BY sa.date, sa.id
+    `, [supplierId]);
+  }
+
+  private applyAdvances(invoiceId: number, remaining: number, advances: SupplierAdvance[]): number {
+    let applied = 0;
+    for (const advance of advances) {
+      if (remaining <= AMOUNT_TOLERANCE) break;
+      const amount = Math.min(remaining, advance.amount - advance.used_amount);
+      if (amount <= AMOUNT_TOLERANCE) continue;
+      getDb().run(
+        'INSERT INTO supplier_payments (supply_invoice_id, amount, date, notes, advance_id) VALUES (?, ?, ?, ?, ?)',
+        [invoiceId, amount, advance.date, 'دفعة مقدمة تلقائية', advance.id]
+      );
+      advance.used_amount += amount;
+      remaining -= amount;
+      applied += amount;
+    }
+    return applied;
+  }
+
+  private lastInsertedId(): number {
+    const row = queryOne<{ id: number }>('SELECT last_insert_rowid() AS id');
+    if (!row) throw new Error('تعذر قراءة رقم السجل');
+    return row.id;
   }
 
   // ─── Supplier Payments ────────────────────────────────────────

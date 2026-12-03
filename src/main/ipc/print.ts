@@ -2,6 +2,7 @@ import { ipcMain, app, shell, BrowserWindow } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
 import { queryAll, queryOne } from '../db';
+import { SupplierRepository } from '../db/repositories/SupplierRepository';
 
 function formatNum(n: number): string {
   return Number(n).toLocaleString('ar-EG', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
@@ -402,43 +403,21 @@ export function registerPrintHandlers() {
     const cfg: Record<string, string> = {};
     settingRows.forEach((s) => { cfg[s.key] = s.value; });
 
-    const supplier = queryOne('SELECT * FROM suppliers WHERE id = ?', [supplierId]) as any;
+    const supplier = new SupplierRepository().getById(supplierId);
     if (!supplier) throw new Error('Supplier not found');
 
-    const invoices = queryAll(`
-      SELECT si.*, COALESCE(SUM(sp.amount), 0) as total_paid
-      FROM supply_invoices si
-      LEFT JOIN supplier_payments sp ON sp.supply_invoice_id = si.id
-      WHERE si.supplier_id = ?
-      GROUP BY si.id
-      ORDER BY si.date DESC
-    `, [supplierId]) as any[];
-
-    const invoicesWithDetails = invoices.map((inv) => {
-      const items = queryAll(`
-        SELECT sii.*, COALESCE(m.name, sii.custom_name) as item_name
-        FROM supply_invoice_items sii
-        LEFT JOIN merchandise m ON m.id = sii.merchandise_id
-        WHERE sii.supply_invoice_id = ?
-      `, [inv.id]) as any[];
-      const payments = queryAll(`
-        SELECT * FROM supplier_payments WHERE supply_invoice_id = ? ORDER BY date ASC
-      `, [inv.id]) as any[];
-      return { ...inv, items, payments };
-    });
-
-    const totalInvoiced = invoicesWithDetails.reduce((s, i) => s + i.total, 0);
-    const totalPaid = invoicesWithDetails.reduce((s, i) => s + i.total_paid, 0);
+    const { total_invoiced: totalInvoiced, total_paid: totalPaid, advance_balance: advanceBalance } = supplier;
     const remaining = totalInvoiced - totalPaid;
 
-    const invoicesHTML = invoicesWithDetails.map(inv => {
+    const invoicesHTML = supplier.invoices.map(inv => {
       const invPaid = inv.total_paid;
       const invRemaining = inv.total - invPaid;
       const status = getStatus(inv.total, invPaid);
+      const payments = [...(inv.payments ?? [])].sort((a, b) => a.date.localeCompare(b.date));
 
-      const itemsRows = inv.items.map((item: any, i: number) => `
+      const itemsRows = (inv.items ?? []).map((item, i) => `
         <tr style="background:${i % 2 === 0 ? '#fff' : '#f4f4f4'}">
-          <td style="text-align: center;">${item.item_name || ''}</td>
+          <td style="text-align: center;">${item.merchandise_name ?? item.custom_name ?? ''}</td>
           <td style="text-align: center;">${item.quantity}</td>
           <td style="text-align: center;">${item.unit || '-'}</td>
           <td style="text-align: center;">${formatNum(item.unit_price)}</td>
@@ -446,7 +425,7 @@ export function registerPrintHandlers() {
         </tr>
       `).join('');
 
-      const paymentsRows = inv.payments.length > 0 ? `
+      const paymentsRows = payments.length > 0 ? `
         <div class="payments-section">
           <div class="payments-header">سجل الدفعات</div>
           <table class="payments-table">
@@ -458,7 +437,7 @@ export function registerPrintHandlers() {
               </tr>
             </thead>
             <tbody>
-              ${inv.payments.map((p: any) => `
+              ${payments.map(p => `
                 <tr>
                   <td style="text-align: center;">${p.date}</td>
                   <td style="text-align: center;">${formatNum(p.amount)} ج.م</td>
@@ -521,7 +500,7 @@ export function registerPrintHandlers() {
           ${supplier.address ? `<div class="detail">العنوان: ${supplier.address}</div>` : ''}
         </div>
 
-        <div class="summary-box">
+        <div class="summary-box" style="grid-template-columns: repeat(4, 1fr);">
           <div class="summary-card">
             <div class="label">إجمالي التوريدات</div>
             <div class="value">${formatNum(totalInvoiced)} ج.م</div>
@@ -533,6 +512,10 @@ export function registerPrintHandlers() {
           <div class="summary-card">
             <div class="label">المستحق للمورد</div>
             <div class="value">${formatNum(remaining)} ج.م</div>
+          </div>
+          <div class="summary-card">
+            <div class="label">الرصيد المقدم المتاح</div>
+            <div class="value">${formatNum(advanceBalance)} ج.م</div>
           </div>
         </div>
 

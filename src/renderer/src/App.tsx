@@ -28,6 +28,7 @@ export default function App() {
           <Route path="suppliers" element={<Suppliers />} />
           <Route path="suppliers/:id" element={<SupplierDetail />} />
           <Route path="suppliers/:id/new-supply-invoice" element={<NewSupplyInvoice />} />
+          <Route path="suppliers/:id/edit-supply-invoice/:invoiceId" element={<NewSupplyInvoice />} />
           <Route path="inventory-report" element={<InventoryReport />} />
           <Route path="merchandise-settings" element={<MerchandiseSettings />} />
           <Route path="expenses" element={<Expenses />} />

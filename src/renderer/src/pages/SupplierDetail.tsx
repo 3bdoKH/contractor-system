@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate, Link } from 'react-router-dom';
-import { ArrowRight, Printer, Plus, Edit2, Trash2, Phone, MapPin, FileText, X, AlertCircle, ChevronDown, ChevronUp, CreditCard, Receipt } from 'lucide-react';
+import { ArrowRight, Printer, Plus, Edit2, Trash2, Phone, MapPin, FileText, X, AlertCircle, ChevronDown, ChevronUp, CreditCard, Receipt, Wallet } from 'lucide-react';
 import { formatCurrency, getInvoiceStatus, STATUS_LABELS, STATUS_CLASSES } from '../utils';
+import SupplierAdvanceModal from '../components/SupplierAdvanceModal';
 
 interface SupplierPaymentModalProps {
   invoice: SupplyInvoice;
@@ -115,10 +116,17 @@ function SupplyInvoiceCard({ invoice, onDeleted, onPaymentAdded }: SupplyInvoice
     }
   }
 
-  async function handleDeletePayment(paymentId: number) {
-    if (!confirm('هل تريد حذف هذه الدفعة؟')) return;
-    await window.api.supplierPayments.delete(paymentId);
-    onPaymentAdded();
+  async function handleDeletePayment(payment: SupplierPayment) {
+    const message = payment.advance_id
+      ? 'هل تريد إلغاء تخصيص هذه الدفعة وإعادتها إلى الرصيد المقدم؟'
+      : 'هل تريد حذف هذه الدفعة؟';
+    if (!confirm(message)) return;
+    try {
+      await window.api.supplierPayments.delete(payment.id);
+      onPaymentAdded();
+    } catch {
+      alert('فشل حذف الدفعة');
+    }
   }
 
   return (
@@ -143,6 +151,9 @@ function SupplyInvoiceCard({ invoice, onDeleted, onPaymentAdded }: SupplyInvoice
           <button onClick={() => setShowPaymentModal(true)} className="flex items-center gap-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white px-3 py-1.5 rounded-lg transition-colors">
             <Plus size={14} />إضافة دفعة
           </button>
+          <Link to={`/suppliers/${invoice.supplier_id}/edit-supply-invoice/${invoice.id}`} className="flex items-center gap-1.5 text-xs bg-blue-50 hover:bg-blue-100 text-blue-600 px-3 py-1.5 rounded-lg transition-colors border border-blue-200">
+            <Edit2 size={14} />تعديل الفاتورة
+          </Link>
           <button onClick={handleDelete} disabled={deleting} className="flex items-center gap-1.5 text-xs bg-red-50 hover:bg-red-100 text-red-600 px-3 py-1.5 rounded-lg transition-colors border border-red-200">
             <Trash2 size={14} />حذف الفاتورة
           </button>
@@ -196,7 +207,7 @@ function SupplyInvoiceCard({ invoice, onDeleted, onPaymentAdded }: SupplyInvoice
                 <div className="space-y-2">
                   {invoice.payments.map(pmt => (
                     <div key={pmt.id} className="flex items-center justify-between p-3 bg-emerald-50 rounded-lg border border-emerald-100">
-                      <button onClick={() => handleDeletePayment(pmt.id)} className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title="حذف الدفعة">
+                      <button onClick={() => handleDeletePayment(pmt)} className="p-1.5 text-red-400 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors" title={pmt.advance_id ? 'إعادة إلى الرصيد المقدم' : 'حذف الدفعة'}>
                         <Trash2 size={14} />
                       </button>
                       <div className="flex items-center gap-4 text-sm">
@@ -237,6 +248,9 @@ export default function SupplierDetail() {
   const [editForm, setEditForm] = useState({ name: '', phone: '', address: '', notes: '' });
   const [editError, setEditError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [showAdvance, setShowAdvance] = useState(false);
+  const [showAdvances, setShowAdvances] = useState(true);
+  const [advanceApplied, setAdvanceApplied] = useState<number | null>(null);
 
   useEffect(() => { loadSupplier(); }, [supplierId]);
 
@@ -268,6 +282,17 @@ export default function SupplierDetail() {
     if (!confirm(`هل تريد حذف المورد "${supplier.name}" وجميع بياناته؟`)) return;
     await window.api.suppliers.delete(supplierId);
     navigate('/suppliers');
+  }
+
+  async function handleDeleteAdvance(advance: SupplierAdvance) {
+    if (!confirm(`هل تريد حذف الدفعة المقدمة بقيمة ${formatCurrency(advance.amount)} ج.م؟`)) return;
+    try {
+      const result = await window.api.suppliers.deleteAdvance(advance.id);
+      if (!result.success) alert('تعذر حذف الدفعة المقدمة. قد تكون استُخدمت في إحدى الفواتير.');
+      await loadSupplier();
+    } catch {
+      alert('فشل حذف الدفعة المقدمة');
+    }
   }
 
   async function handleEditSave(e: React.FormEvent) {
@@ -313,9 +338,18 @@ export default function SupplierDetail() {
         الموردين <ArrowRight size={16} />
       </Link>
 
+      {advanceApplied !== null && (
+        <div role="status" className="flex items-center justify-between gap-3 rounded-xl bg-teal-50 p-3 text-sm text-teal-800">
+          <span>{advanceApplied > 0
+            ? `تم تسجيل الدفعة وتسوية ${formatCurrency(advanceApplied)} ج.م من الفواتير المستحقة.`
+            : 'تم تسجيل الدفعة في الرصيد المقدم.'}</span>
+          <button type="button" aria-label="إغلاق" onClick={() => setAdvanceApplied(null)}><X size={16} /></button>
+        </div>
+      )}
+
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
         <div className="flex items-start justify-between">
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3">
             <button onClick={handleDelete} className="flex items-center gap-1.5 text-xs text-red-600 border border-red-200 hover:bg-red-50 px-3 py-2 rounded-lg transition-colors">
               <Trash2 size={14} />حذف المورد
             </button>
@@ -324,6 +358,9 @@ export default function SupplierDetail() {
             </button>
             <button onClick={handlePrint} disabled={printing} className="flex items-center gap-1.5 text-xs bg-slate-800 hover:bg-slate-900 text-white px-3 py-2 rounded-lg transition-colors disabled:opacity-60">
               <Printer size={14} />{printing ? 'جاري الطباعة...' : 'طباعة التقرير'}
+            </button>
+            <button onClick={() => setShowAdvance(true)} className="flex items-center gap-1.5 text-xs bg-teal-600 hover:bg-teal-700 text-white px-3 py-2 rounded-lg transition-colors">
+              <Wallet size={14} />إضافة دفعة مقدمة
             </button>
           </div>
           <div className="text-right">
@@ -336,7 +373,7 @@ export default function SupplierDetail() {
           </div>
         </div>
 
-        <div className="grid grid-cols-3 gap-4 mt-6 pt-5 border-t border-slate-100">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mt-6 pt-5 border-t border-slate-100">
           <div className="text-center p-4 bg-slate-50 rounded-xl">
             <p className="text-[10px] uppercase tracking-wider font-bold text-slate-400 mb-1">إجمالي التوريدات</p>
             <p className="text-lg font-black text-slate-900">{formatCurrency(totalInvoiced)}</p>
@@ -349,8 +386,41 @@ export default function SupplierDetail() {
             <p className={`text-[10px] uppercase tracking-wider font-bold mb-1 ${totalRemaining > 0 ? 'text-red-600' : 'text-emerald-600'}`}>الرصيد المتبقي</p>
             <p className={`text-lg font-black ${totalRemaining > 0 ? 'text-red-700' : 'text-emerald-700'}`}>{formatCurrency(totalRemaining)}</p>
           </div>
+          <div className="text-center p-4 bg-teal-50 rounded-xl">
+            <p className="text-[10px] font-bold text-teal-600 mb-1">الرصيد المقدم المتاح</p>
+            <p className="text-lg font-black text-teal-700">{formatCurrency(supplier.advance_balance)}</p>
+          </div>
         </div>
       </div>
+
+      {supplier.advances.length > 0 && (
+        <div className="bg-white rounded-2xl border border-teal-200 shadow-sm overflow-hidden">
+          <button type="button" aria-expanded={showAdvances} onClick={() => setShowAdvances(open => !open)} className="w-full flex items-center justify-between p-4 text-teal-800 hover:bg-teal-50">
+            <span className="font-bold text-sm">الدفعات المقدمة ({supplier.advances.length})</span>
+            {showAdvances ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+          </button>
+          {showAdvances && (
+            <div className="divide-y divide-slate-100 border-t border-teal-100">
+              {supplier.advances.map(advance => (
+                <div key={advance.id} className="flex items-center justify-between gap-4 px-5 py-3 text-sm">
+                  <div>
+                    <p className="font-semibold text-slate-700">{advance.date}</p>
+                    {advance.notes && <p className="text-xs text-slate-500 mt-1">{advance.notes}</p>}
+                  </div>
+                  <dl className="flex flex-wrap gap-6">
+                    <div><dt className="text-xs text-slate-500">المبلغ الأصلي</dt><dd className="font-semibold">{formatCurrency(advance.amount)} ج.م</dd></div>
+                    <div><dt className="text-xs text-slate-500">المستخدم</dt><dd className="font-semibold">{formatCurrency(advance.used_amount)} ج.م</dd></div>
+                    <div><dt className="text-xs text-teal-600">المتبقي</dt><dd className="font-semibold text-teal-700">{formatCurrency(Math.max(0, advance.amount - advance.used_amount))} ج.م</dd></div>
+                  </dl>
+                  <button type="button" aria-label="حذف الدفعة المقدمة" title={advance.used_amount > 0 ? 'تم استخدام الدفعة المقدمة في فاتورة' : 'حذف الدفعة المقدمة'} disabled={advance.used_amount > 0} onClick={() => handleDeleteAdvance(advance)} className="p-1.5 text-red-500 hover:bg-red-50 rounded-lg disabled:opacity-30">
+                    <Trash2 size={15} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div>
         <div className="flex items-center justify-between mb-4">
@@ -373,6 +443,18 @@ export default function SupplierDetail() {
           </div>
         )}
       </div>
+
+      {showAdvance && (
+        <SupplierAdvanceModal
+          supplierId={supplierId}
+          onClose={() => setShowAdvance(false)}
+          onSaved={applied => {
+            setShowAdvance(false);
+            setAdvanceApplied(applied);
+            void loadSupplier();
+          }}
+        />
+      )}
 
       {showEdit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">

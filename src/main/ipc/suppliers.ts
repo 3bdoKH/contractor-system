@@ -1,5 +1,8 @@
 import { ipcMain } from 'electron';
 import { SupplierRepository } from '../db/repositories/SupplierRepository';
+import type {
+  AddSupplierAdvanceData, AddSupplierPaymentData, CreateSupplyInvoiceData, UpdateSupplyInvoiceData,
+} from '../db/repositories/SupplierRepository';
 
 export function registerSupplierHandlers() {
   const repository = new SupplierRepository();
@@ -30,10 +33,22 @@ export function registerSupplierHandlers() {
     return repository.search(query);
   });
 
+  ipcMain.handle('suppliers:addAdvance', (_event, data: AddSupplierAdvanceData) => {
+    return repository.addAdvance(data);
+  });
+
+  ipcMain.handle('suppliers:deleteAdvance', (_event, id: number) => {
+    return repository.deleteAdvance(id);
+  });
+
   // ─── Supply Invoices ──────────────────────────────────────────
 
-  ipcMain.handle('supplyInvoices:create', (_event, data: any) => {
+  ipcMain.handle('supplyInvoices:create', (_event, data: CreateSupplyInvoiceData) => {
     return repository.createInvoice(data);
+  });
+
+  ipcMain.handle('supplyInvoices:update', (_event, supplierId: number, id: number, data: UpdateSupplyInvoiceData) => {
+    return repository.updateInvoice(supplierId, id, data);
   });
 
   ipcMain.handle('supplyInvoices:getBySupplier', (_event, supplierId: number) => {
@@ -46,7 +61,7 @@ export function registerSupplierHandlers() {
 
   // ─── Supplier Payments ────────────────────────────────────────
 
-  ipcMain.handle('supplierPayments:add', (_event, data: any) => {
+  ipcMain.handle('supplierPayments:add', (_event, data: AddSupplierPaymentData) => {
     return repository.addPayment(data);
   });
 

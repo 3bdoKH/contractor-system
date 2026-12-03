@@ -81,6 +81,7 @@ export default function Expenses() {
   }
 
   async function handleDelete(expense: Expense) {
+    if (expense.type === 'supplier_advance') return;
     const confirmMessage = expense.type === 'manual'
       ? `هل تريد حذف مصروف "${expense.description}" بقيمة ${formatCurrency(expense.amount)} ج.م؟`
       : `هل تريد حذف دفعة المورد "${expense.description}" بقيمة ${formatCurrency(expense.amount)} ج.م؟ (سيتم تعديل رصيد المورد تلقائياً)`;
@@ -118,7 +119,7 @@ export default function Expenses() {
     .reduce((sum, e) => sum + e.amount, 0);
 
   const totalSupplier = filteredExpenses
-    .filter(e => e.type === 'supplier_payment')
+    .filter(e => e.type === 'supplier_payment' || e.type === 'supplier_advance')
     .reduce((sum, e) => sum + e.amount, 0);
 
   const grandTotal = totalManual + totalSupplier;
@@ -274,13 +275,15 @@ export default function Expenses() {
                       <div key={`${item.type}-${item.id}`} className="flex items-center justify-between px-5 py-4 hover:bg-slate-50/50 transition-colors">
                         {/* Right Section: Amount & Action */}
                         <div className="flex items-center gap-4">
-                          <button
-                            onClick={() => handleDelete(item)}
-                            className="p-2 text-red-500 hover:bg-red-50 rounded-xl transition"
-                            title="حذف"
-                          >
-                            <Trash2 size={16} />
-                          </button>
+                          {item.type !== 'supplier_advance' && (
+                            <button
+                              onClick={() => handleDelete(item)}
+                              className="p-2 text-red-500 hover:bg-red-50 rounded-xl transition"
+                              title="حذف"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                          )}
                           <div className="text-left">
                             <span className="font-bold text-slate-900">{formatCurrency(item.amount)} ج.م</span>
                           </div>

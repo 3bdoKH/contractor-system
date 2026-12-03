@@ -1,7 +1,7 @@
 import { getDb, queryAll, runWrite, saveDb } from '../index';
 
 export interface Expense {
-  type: 'manual' | 'supplier_payment';
+  type: 'manual' | 'supplier_payment' | 'supplier_advance';
   id: number;
   description: string;
   amount: number;
@@ -43,6 +43,20 @@ export class ExpenseRepository {
       FROM supplier_payments sp
       JOIN supply_invoices si ON sp.supply_invoice_id = si.id
       JOIN suppliers s ON si.supplier_id = s.id
+      WHERE sp.advance_id IS NULL
+
+      UNION ALL
+
+      SELECT
+        'supplier_advance' as type,
+        sa.id,
+        'دفعة مقدمة للمورد: ' || s.name as description,
+        sa.amount,
+        sa.date,
+        sa.notes,
+        sa.created_at
+      FROM supplier_advances sa
+      JOIN suppliers s ON sa.supplier_id = s.id
 
       ORDER BY date DESC, created_at DESC
     `);

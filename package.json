@@ -57,5 +57,8 @@
     "sql.js": "^1.14.1",
     "tailwindcss": "^4.3.0",
     "update-electron-app": "^3.2.0"
+  },
+  "allowScripts": {
+    "electron@36.9.5": true
   }
 }

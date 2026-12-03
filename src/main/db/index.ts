@@ -222,6 +222,15 @@ function initDb() {
       created_at TEXT DEFAULT (datetime('now'))
     );
 
+    CREATE TABLE IF NOT EXISTS supplier_advances (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      supplier_id INTEGER NOT NULL REFERENCES suppliers(id) ON DELETE CASCADE,
+      amount REAL NOT NULL CHECK (amount > 0),
+      date TEXT NOT NULL,
+      notes TEXT,
+      created_at TEXT DEFAULT (datetime('now'))
+    );
+
     CREATE TABLE IF NOT EXISTS settings (
       key TEXT PRIMARY KEY,
       value TEXT NOT NULL
@@ -377,6 +386,12 @@ function initDb() {
   } catch (_err) {
     // Already exists
   }
+
+  const supplierPaymentColumns = queryAll<{ name: string }>('PRAGMA table_info(supplier_payments)');
+  if (!supplierPaymentColumns.some(column => column.name === 'advance_id')) {
+    db.run('ALTER TABLE supplier_payments ADD COLUMN advance_id INTEGER REFERENCES supplier_advances(id)');
+  }
+  db.run('CREATE INDEX IF NOT EXISTS idx_supplier_payments_advance ON supplier_payments(advance_id)');
 
   seedSettings();
   // Persist initial schema to disk

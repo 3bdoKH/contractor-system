@@ -1,4 +1,7 @@
 // Type declarations for window.api (mirrors preload/index.ts)
+import type {
+  AddSupplierAdvanceData, CreateSupplyInvoiceData, UpdateSupplyInvoiceData,
+} from '../../main/db/repositories/SupplierRepository';
 export { };
 
 declare global {
@@ -59,14 +62,12 @@ declare global {
         update: (id: number, data: { name: string; phone?: string; address?: string; notes?: string }) => Promise<{ success: boolean }>;
         delete: (id: number) => Promise<{ success: boolean }>;
         search: (query: string) => Promise<Supplier[]>;
+        addAdvance: (data: AddSupplierAdvanceData) => Promise<{ id: number; applied_to_existing: number }>;
+        deleteAdvance: (id: number) => Promise<{ success: boolean }>;
       };
       supplyInvoices: {
-        create: (data: {
-          supplier_id: number;
-          date: string;
-          notes?: string;
-          items: { merchandise_id?: number; custom_name?: string; quantity: number; unit_price: number; unit?: string }[];
-        }) => Promise<{ id: number; invoice_number: string }>;
+        create: (data: CreateSupplyInvoiceData) => Promise<{ id: number; invoice_number: string; advance_applied: number }>;
+        update: (supplierId: number, id: number, data: UpdateSupplyInvoiceData) => Promise<{ success: boolean }>;
         getBySupplier: (supplierId: number) => Promise<SupplyInvoice[]>;
         delete: (id: number) => Promise<{ success: boolean }>;
       };
@@ -237,6 +238,7 @@ declare global {
     date: string;
     notes?: string;
     created_at: string;
+    advance_id?: number | null;
   }
 
   interface SupplyInvoice {
@@ -254,6 +256,13 @@ declare global {
 
   interface SupplierDetail extends Supplier {
     invoices: SupplyInvoice[];
+    advances: SupplierAdvance[];
+    advance_balance: number;
+  }
+
+  interface SupplierAdvance extends AddSupplierAdvanceData {
+    id: number;
+    used_amount: number;
   }
 
   interface InventoryReportItem {
@@ -289,7 +298,7 @@ declare global {
   }
 
   interface Expense {
-    type: 'manual' | 'supplier_payment';
+    type: 'manual' | 'supplier_payment' | 'supplier_advance';
     id: number;
     description: string;
     amount: number;

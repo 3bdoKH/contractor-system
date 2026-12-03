@@ -1,4 +1,8 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type {
+  AddSupplierAdvanceData, AddSupplierPaymentData, CreateSupplyInvoiceData, UpdateSupplyInvoiceData,
+  Supplier, SupplierDetail, SupplyInvoice, SupplierPayment,
+} from '../main/db/repositories/SupplierRepository';
 
 // Type definitions for window.api
 export interface Customer {
@@ -53,55 +57,6 @@ export interface CustomerDetail extends Customer {
 export interface Merchandise {
   id: number;
   name: string;
-}
-
-// Supplier types
-export interface Supplier {
-  id: number;
-  name: string;
-  phone?: string;
-  address?: string;
-  notes?: string;
-  created_at: string;
-  total_invoiced: number;
-  total_paid: number;
-}
-
-export interface SupplyInvoiceItem {
-  id: number;
-  supply_invoice_id: number;
-  merchandise_id?: number;
-  custom_name?: string;
-  merchandise_name?: string;
-  quantity: number;
-  unit_price: number;
-  unit?: string;
-}
-
-export interface SupplierPayment {
-  id: number;
-  supply_invoice_id: number;
-  amount: number;
-  date: string;
-  notes?: string;
-  created_at: string;
-}
-
-export interface SupplyInvoice {
-  id: number;
-  invoice_number: string;
-  supplier_id: number;
-  date: string;
-  total: number;
-  total_paid: number;
-  notes?: string;
-  created_at: string;
-  items?: SupplyInvoiceItem[];
-  payments?: SupplierPayment[];
-}
-
-export interface SupplierDetail extends Supplier {
-  invoices: SupplyInvoice[];
 }
 
 const api = {
@@ -175,15 +130,21 @@ const api = {
       ipcRenderer.invoke('suppliers:update', id, data),
     delete: (id: number) => ipcRenderer.invoke('suppliers:delete', id),
     search: (query: string): Promise<Supplier[]> => ipcRenderer.invoke('suppliers:search', query),
+    addAdvance: (data: AddSupplierAdvanceData): Promise<{ id: number; applied_to_existing: number }> =>
+      ipcRenderer.invoke('suppliers:addAdvance', data),
+    deleteAdvance: (id: number): Promise<{ success: boolean }> => ipcRenderer.invoke('suppliers:deleteAdvance', id),
   },
   supplyInvoices: {
-    create: (data: any) => ipcRenderer.invoke('supplyInvoices:create', data),
-    getBySupplier: (supplierId: number) => ipcRenderer.invoke('supplyInvoices:getBySupplier', supplierId),
+    create: (data: CreateSupplyInvoiceData): Promise<{ id: number; invoice_number: string; advance_applied: number }> =>
+      ipcRenderer.invoke('supplyInvoices:create', data),
+    update: (supplierId: number, id: number, data: UpdateSupplyInvoiceData): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('supplyInvoices:update', supplierId, id, data),
+    getBySupplier: (supplierId: number): Promise<SupplyInvoice[]> => ipcRenderer.invoke('supplyInvoices:getBySupplier', supplierId),
     delete: (id: number) => ipcRenderer.invoke('supplyInvoices:delete', id),
   },
   supplierPayments: {
-    add: (data: any) => ipcRenderer.invoke('supplierPayments:add', data),
-    getByInvoice: (invoiceId: number) => ipcRenderer.invoke('supplierPayments:getByInvoice', invoiceId),
+    add: (data: AddSupplierPaymentData) => ipcRenderer.invoke('supplierPayments:add', data),
+    getByInvoice: (invoiceId: number): Promise<SupplierPayment[]> => ipcRenderer.invoke('supplierPayments:getByInvoice', invoiceId),
     delete: (id: number) => ipcRenderer.invoke('supplierPayments:delete', id),
   },
   settings: {
