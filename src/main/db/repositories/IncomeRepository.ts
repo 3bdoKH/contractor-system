@@ -1,20 +1,9 @@
 import { getDb, queryAll, runWrite, saveDb } from '../index';
+import type { LedgerEntry, ManualLedgerEntryInput } from '../../../shared/ledger';
+import { updateManualLedgerEntry } from './manualLedger';
 
-export interface Income {
+export interface Income extends LedgerEntry {
   type: 'manual' | 'customer_payment';
-  id: number;
-  description: string;
-  amount: number;
-  date: string;
-  notes?: string | null;
-  created_at?: string;
-}
-
-export interface CreateIncomeData {
-  description: string;
-  amount: number;
-  date: string;
-  notes?: string;
 }
 
 export class IncomeRepository {
@@ -48,12 +37,16 @@ export class IncomeRepository {
     `);
   }
 
-  create(data: CreateIncomeData): { id: number } {
+  create(data: ManualLedgerEntryInput): { id: number } {
     const id = runWrite(
       'INSERT INTO incomes (description, amount, date, notes) VALUES (?, ?, ?, ?)',
       [data.description, data.amount, data.date, data.notes ?? null]
     );
     return { id };
+  }
+
+  update(id: number, data: ManualLedgerEntryInput): { success: boolean } {
+    return updateManualLedgerEntry('incomes', id, data);
   }
 
   delete(id: number): { success: boolean } {

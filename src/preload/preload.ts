@@ -1,4 +1,7 @@
 import { contextBridge, ipcRenderer } from 'electron';
+import type { Expense } from '../main/db/repositories/ExpenseRepository';
+import type { Income } from '../main/db/repositories/IncomeRepository';
+import type { LedgerFilters, LedgerReportResult, ManualLedgerEntryInput } from '../shared/ledger';
 import type {
   AddSupplierAdvanceData, AddSupplierPaymentData, CreateSupplyInvoiceData, UpdateSupplyInvoiceData,
   Supplier, SupplierDetail, SupplyInvoice, SupplierPayment,
@@ -120,6 +123,10 @@ const api = {
       ipcRenderer.invoke('print:customerReport', customerId, options),
     supplierReport: (supplierId: number): Promise<string> =>
       ipcRenderer.invoke('print:supplierReport', supplierId),
+    expensesReport: (filters?: LedgerFilters): Promise<LedgerReportResult> =>
+      ipcRenderer.invoke('print:expensesReport', filters),
+    incomesReport: (filters?: LedgerFilters): Promise<LedgerReportResult> =>
+      ipcRenderer.invoke('print:incomesReport', filters),
   },
   suppliers: {
     getAll: (): Promise<Supplier[]> => ipcRenderer.invoke('suppliers:getAll'),
@@ -168,15 +175,19 @@ const api = {
       ipcRenderer.invoke('inventory:resetToZero'),
   },
   expenses: {
-    getAll: (): Promise<any[]> => ipcRenderer.invoke('expenses:getAll'),
-    create: (data: { description: string; amount: number; date: string; notes?: string }) =>
+    getAll: (): Promise<Expense[]> => ipcRenderer.invoke('expenses:getAll'),
+    create: (data: ManualLedgerEntryInput) =>
       ipcRenderer.invoke('expenses:create', data),
+    update: (id: number, data: ManualLedgerEntryInput): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('expenses:update', id, data),
     delete: (id: number) => ipcRenderer.invoke('expenses:delete', id),
   },
   incomes: {
-    getAll: (): Promise<any[]> => ipcRenderer.invoke('incomes:getAll'),
-    create: (data: { description: string; amount: number; date: string; notes?: string }) =>
+    getAll: (): Promise<Income[]> => ipcRenderer.invoke('incomes:getAll'),
+    create: (data: ManualLedgerEntryInput) =>
       ipcRenderer.invoke('incomes:create', data),
+    update: (id: number, data: ManualLedgerEntryInput): Promise<{ success: boolean }> =>
+      ipcRenderer.invoke('incomes:update', id, data),
     delete: (id: number) => ipcRenderer.invoke('incomes:delete', id),
   },
   updates: {

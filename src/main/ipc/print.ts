@@ -1,11 +1,21 @@
 import { ipcMain, app, shell, BrowserWindow } from 'electron';
 import path from 'node:path';
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
 import { queryAll, queryOne } from '../db';
 import { SupplierRepository } from '../db/repositories/SupplierRepository';
+import { ExpenseRepository } from '../db/repositories/ExpenseRepository';
+import { IncomeRepository } from '../db/repositories/IncomeRepository';
+import { filterLedgerEntries, formatLedgerAmount, getLedgerTotals, ledgerLabels, paymentLabels } from '../../shared/ledger';
+import type { LedgerFilters, LedgerKind } from '../../shared/ledger';
 
 function formatNum(n: number): string {
   return Number(n).toLocaleString('ar-EG', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /** Parse contractor phones: stored as JSON array or legacy plain string */
@@ -13,7 +23,7 @@ function parsePhones(raw: string | undefined): string[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed)) return parsed.filter(Boolean);
+    if (Array.isArray(parsed)) return parsed.filter((phone): phone is string => typeof phone === 'string' && !!phone);
   } catch { /* not JSON */ }
   return raw ? [raw] : [];
 }
@@ -24,10 +34,10 @@ function buildContractorContactHtml(cfg: Record<string, string>): string {
   const address = cfg.contractor_address?.trim();
   const lines: string[] = [];
   if (phones.length > 0) {
-    lines.push(`<div class="print-date">الهاتف: ${phones.join(' | ')}</div>`);
+    lines.push(`<div class="print-date">الهاتف: ${escapeHtml(phones.join(' | '))}</div>`);
   }
   if (address) {
-    lines.push(`<div class="print-date">العنوان: ${address}</div>`);
+    lines.push(`<div class="print-date">العنوان: ${escapeHtml(address)}</div>`);
   }
   return lines.join('\n');
 }
@@ -178,7 +188,102 @@ const SHARED_CSS = (fontPath: string) => `
   }
 `;
 
+async function printLedgerReport(kind: LedgerKind, filters: LedgerFilters = {}) {
+  const repository = kind === 'expenses' ? new ExpenseRepository() : new IncomeRepository();
+  const entries = filterLedgerEntries(repository.getAllCombined(), filters);
+  const labels = ledgerLabels[kind];
+  const title = `تقرير ${labels.title}`;
+  const totals = getLedgerTotals(entries);
+  const cfg = Object.fromEntries(
+    queryAll<{ key: string; value: string }>('SELECT key, value FROM settings').map(row => [row.key, row.value])
+  );
+  const assetsRoot = app.isPackaged ? process.resourcesPath : app.getAppPath();
+  const fontUrl = pathToFileURL(path.join(assetsRoot, 'assets', 'font', 'Cairo.ttf')).href.replace(/'/g, '%27');
+  const cards = [
+    [`إجمالي ${labels.title}`, totals.total],
+    [labels.manual, totals.manual],
+    [labels.payments, totals.payments],
+  ] as const;
+  const rows = entries.map(entry => `
+    <tr>
+      <td class="date"><bdi dir="ltr">${escapeHtml(entry.date)}</bdi></td>
+      <td>${escapeHtml(entry.description)}</td>
+      <td>${entry.type === 'manual' ? 'يدوي' : paymentLabels[entry.type]}</td>
+      <td class="amount">${formatLedgerAmount(entry.amount)} ج.م</td>
+      <td>${escapeHtml(entry.notes || '-')}</td>
+    </tr>
+  `).join('');
+
+  const html = `<!doctype html>
+    <html dir="rtl" lang="ar">
+      <head>
+        <meta charset="UTF-8">
+        <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src file:">
+        <title>${title}</title>
+        <style>
+          ${SHARED_CSS(fontUrl)}
+          .filters { margin-bottom: 12px; font-size: 11px; overflow-wrap: anywhere; }
+          .filters p { margin-bottom: 3px; }
+          .items-table { table-layout: fixed; }
+          .items-table td { overflow-wrap: anywhere; white-space: pre-wrap; vertical-align: top; }
+          .items-table tr { break-inside: avoid; }
+          .items-table tbody tr:nth-child(even) { background: #f4f4f4; }
+          .items-table .amount, .items-table .date { text-align: center; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h1>${escapeHtml(cfg.contractor_name || 'نظام المقاول')}</h1>
+          <div class="sub-title">${title}</div>
+          ${buildContractorContactHtml(cfg)}
+          <div class="print-date">تاريخ الطباعة: ${new Date().toLocaleDateString('ar-EG')}</div>
+        </div>
+        <div class="filters">
+          ${filters.startDate ? `<p>من تاريخ: <bdi dir="ltr">${escapeHtml(filters.startDate)}</bdi></p>` : ''}
+          ${filters.endDate ? `<p>إلى تاريخ: <bdi dir="ltr">${escapeHtml(filters.endDate)}</bdi></p>` : ''}
+          ${!filters.startDate && !filters.endDate ? '<p>الفترة: كل التواريخ</p>' : ''}
+          ${filters.query ? `<p>البحث: ${escapeHtml(filters.query)}</p>` : ''}
+          <p>عدد البنود: ${entries.length.toLocaleString('ar-EG')}</p>
+        </div>
+        <div class="summary-box">
+          ${cards.map(([label, total]) => `
+            <div class="summary-card">
+              <div class="label">${label}</div>
+              <div class="value">${formatLedgerAmount(total)} ج.م</div>
+            </div>
+          `).join('')}
+        </div>
+        <table class="items-table">
+          <colgroup><col style="width: 16%"><col style="width: 26%"><col style="width: 18%"><col style="width: 16%"><col style="width: 24%"></colgroup>
+          <thead><tr><th>التاريخ</th><th>البيان</th><th>النوع</th><th>المبلغ</th><th>ملاحظات</th></tr></thead>
+          <tbody>${rows || '<tr><td colspan="5">لا توجد بنود مطابقة</td></tr>'}</tbody>
+        </table>
+        ${cfg.pdf_footer_note ? `<div class="footer-note">${escapeHtml(cfg.pdf_footer_note)}</div>` : ''}
+      </body>
+    </html>`;
+
+  const fileId = randomUUID();
+  const tempPath = path.join(app.getPath('temp'), `${kind}-${fileId}.html`);
+  const outputPath = path.join(app.getPath('documents'), `${kind}-${Date.now()}-${fileId.slice(0, 8)}.pdf`);
+  const win = new BrowserWindow({ show: false });
+  try {
+    await fs.promises.writeFile(tempPath, html, 'utf8');
+    await win.loadFile(tempPath);
+    await win.webContents.executeJavaScript('document.fonts.ready.then(() => true)');
+    const pdf = await win.webContents.printToPDF({ pageSize: 'A4', printBackground: true });
+    await fs.promises.writeFile(outputPath, pdf);
+  } finally {
+    win.destroy();
+    await fs.promises.rm(tempPath, { force: true });
+  }
+
+  const openError = await shell.openPath(outputPath).catch(() => 'Could not open PDF');
+  return { path: outputPath, opened: !openError };
+}
+
 export function registerPrintHandlers() {
+  ipcMain.handle('print:expensesReport', (_event, filters?: LedgerFilters) => printLedgerReport('expenses', filters));
+  ipcMain.handle('print:incomesReport', (_event, filters?: LedgerFilters) => printLedgerReport('incomes', filters));
   ipcMain.handle('print:customerReport', async (_event, customerId: number, options?: { skipPaid?: boolean; invoiceIds?: number[] }) => {
     const skipPaid = options?.skipPaid ?? false;
     const invoiceIds = options?.invoiceIds;

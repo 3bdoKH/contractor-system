@@ -2,6 +2,9 @@
 import type {
   AddSupplierAdvanceData, CreateSupplyInvoiceData, UpdateSupplyInvoiceData,
 } from '../../main/db/repositories/SupplierRepository';
+import type { Expense } from '../../main/db/repositories/ExpenseRepository';
+import type { Income } from '../../main/db/repositories/IncomeRepository';
+import type { LedgerFilters, LedgerReportResult, ManualLedgerEntryInput } from '../../shared/ledger';
 export { };
 
 declare global {
@@ -54,6 +57,8 @@ declare global {
       print: {
         customerReport: (customerId: number, options?: { skipPaid?: boolean; invoiceIds?: number[] }) => Promise<string>;
         supplierReport: (supplierId: number) => Promise<string>;
+        expensesReport: (filters?: LedgerFilters) => Promise<LedgerReportResult>;
+        incomesReport: (filters?: LedgerFilters) => Promise<LedgerReportResult>;
       };
       suppliers: {
         getAll: () => Promise<Supplier[]>;
@@ -91,12 +96,14 @@ declare global {
       };
       expenses: {
         getAll: () => Promise<Expense[]>;
-        create: (data: { description: string; amount: number; date: string; notes?: string }) => Promise<{ id: number }>;
+        create: (data: ManualLedgerEntryInput) => Promise<{ id: number }>;
+        update: (id: number, data: ManualLedgerEntryInput) => Promise<{ success: boolean }>;
         delete: (id: number) => Promise<{ success: boolean }>;
       };
       incomes: {
         getAll: () => Promise<Income[]>;
-        create: (data: { description: string; amount: number; date: string; notes?: string }) => Promise<{ id: number }>;
+        create: (data: ManualLedgerEntryInput) => Promise<{ id: number }>;
+        update: (id: number, data: ManualLedgerEntryInput) => Promise<{ success: boolean }>;
         delete: (id: number) => Promise<{ success: boolean }>;
       };
       updates: {
@@ -297,23 +304,4 @@ declare global {
     };
   }
 
-  interface Expense {
-    type: 'manual' | 'supplier_payment' | 'supplier_advance';
-    id: number;
-    description: string;
-    amount: number;
-    date: string;
-    notes?: string | null;
-    created_at?: string;
-  }
-
-  interface Income {
-    type: 'manual' | 'customer_payment';
-    id: number;
-    description: string;
-    amount: number;
-    date: string;
-    notes?: string | null;
-    created_at?: string;
-  }
 }
