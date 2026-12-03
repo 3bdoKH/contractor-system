@@ -4,6 +4,8 @@ import { filterLedgerEntries, formatLedgerAmount, getLedgerTotals, ledgerLabels,
 import type { LedgerEntry, LedgerFilters, LedgerKind, ManualLedgerEntryInput } from '../../../shared/ledger';
 import LedgerEntryModal from '../components/LedgerEntryModal';
 
+const restartForLedgerUpdate = 'أعد تشغيل التطبيق لتحميل تحديث تعديل البنود، ثم حاول مرة أخرى.';
+
 export default function LedgerPage({ kind }: { kind: LedgerKind }) {
   const [entries, setEntries] = useState<LedgerEntry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -31,10 +33,19 @@ export default function LedgerPage({ kind }: { kind: LedgerKind }) {
     }
   }
 
-  async function handleSave(data: ManualLedgerEntryInput) {
+  async function handleSave(data: ManualLedgerEntryInput): Promise<string | undefined> {
     if (editor?.entry) {
-      const result = await api.update(editor.entry.id, data);
-      if (!result.success) throw new Error('القيد غير موجود');
+      if (typeof api.update !== 'function') return restartForLedgerUpdate;
+      try {
+        const result = await api.update(editor.entry.id, data);
+        if (!result.success) return 'لم يعد هذا البند موجوداً. أغلق النافذة وحدّث القائمة.';
+      } catch (error) {
+        // Forge can reload the renderer and preload before its main process is restarted.
+        if (String(error).includes(`No handler registered for '${kind}:update'`)) {
+          return restartForLedgerUpdate;
+        }
+        throw error;
+      }
     } else {
       await api.create(data);
     }

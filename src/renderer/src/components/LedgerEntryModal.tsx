@@ -5,7 +5,7 @@ import type { LedgerEntry, ManualLedgerEntryInput } from '../../../shared/ledger
 interface LedgerEntryModalProps {
   entryLabel: string;
   entry?: LedgerEntry;
-  onSave: (data: ManualLedgerEntryInput) => Promise<void>;
+  onSave: (data: ManualLedgerEntryInput) => Promise<string | undefined>;
   onClose: () => void;
 }
 
@@ -39,8 +39,10 @@ export default function LedgerEntryModal({ entryLabel, entry, onSave, onClose }:
     setSaving(true);
     setError('');
     try {
-      await onSave({ description: description.trim(), amount: amountValue, date, notes: notes.trim() || undefined });
-    } catch {
+      const saveError = await onSave({ description: description.trim(), amount: amountValue, date, notes: notes.trim() || undefined });
+      if (saveError) setError(saveError);
+    } catch (error) {
+      console.error('Failed to save ledger entry', error);
       setError('تعذر حفظ البند');
     } finally {
       setSaving(false);
