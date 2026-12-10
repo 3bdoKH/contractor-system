@@ -1,9 +1,9 @@
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import {
-  Search, Printer, Calendar, FileText, Edit3, RotateCcw,
-  Trash2, Check, X, AlertTriangle, ChevronDown,
+  Search, Printer, Edit3, RotateCcw, Trash2, Check, X, AlertTriangle,
 } from 'lucide-react';
-import { formatCurrency } from '../utils';
+
+const inventoryAmountFormatter = new Intl.NumberFormat('ar-EG', { maximumFractionDigits: 2 });
 
 const MONTHS = [
   { value: 1, label: 'يناير' }, { value: 2, label: 'فبراير' },
@@ -81,11 +81,10 @@ export default function InventoryReport() {
     return report.items.filter((item) => item.name.toLowerCase().includes(q));
   }, [report.items, searchQuery]);
 
-  const filteredSummary = useMemo(() => ({
-    total_items: filteredItems.length,
-    total_stock_qty: filteredItems.reduce((s, i) => s + i.closing_stock, 0),
-    total_valuation: filteredItems.reduce((s, i) => s + i.valuation, 0),
-  }), [filteredItems]);
+  const isSearching = searchQuery.trim().length > 0;
+  const totalValuation = isSearching
+    ? filteredItems.reduce((sum, item) => sum + item.valuation, 0)
+    : report.summary.total_valuation;
 
   const years = useMemo(() => {
     const cur = new Date().getFullYear();
@@ -319,6 +318,17 @@ export default function InventoryReport() {
         </div>
       </div>
 
+      {!loading && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
+          <p className="text-sm font-semibold text-slate-700">
+            {isSearching ? 'إجمالي القيمة التقديرية لنتائج البحث' : 'إجمالي القيمة التقديرية للمخزون'}
+          </p>
+          <p className="whitespace-nowrap text-lg font-bold text-slate-900">
+            {inventoryAmountFormatter.format(totalValuation)} ج.م
+          </p>
+        </div>
+      )}
+
       {/* Main Table */}
       <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
         <div className="overflow-x-auto">
@@ -412,11 +422,11 @@ export default function InventoryReport() {
                             className="w-24 text-center border border-violet-400 rounded-lg px-2 py-1 text-sm focus:outline-none focus:ring-2 focus:ring-violet-500"
                           />
                         ) : (
-                          item.latest_price > 0 ? `${formatCurrency(item.latest_price)} ج.م` : '—'
+                          item.latest_price > 0 ? `${inventoryAmountFormatter.format(item.latest_price)} ج.م` : '—'
                         )}
                       </td>
                       <td className="px-4 py-3.5 text-center font-bold text-slate-900">
-                        {item.valuation > 0 ? `${formatCurrency(item.valuation)} ج.م` : '—'}
+                        {item.valuation !== 0 ? `${inventoryAmountFormatter.format(item.valuation)} ج.م` : '—'}
                       </td>
                       {adjustMode && (
                         <td className="px-4 py-3.5 text-center">

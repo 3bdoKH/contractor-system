@@ -262,9 +262,7 @@ export function registerInventoryHandlers() {
     settings.forEach((s) => { cfg[s.key] = s.value; });
 
     // Fetch same inventory report directly
-    const res = getInventoryReportData(filters);
-    const items = res.items as any[];
-    const summary = res.summary as any;
+    const { items, summary } = getInventoryReportData(filters);
 
     const formatNum = (n: number): string => {
       return Number(n).toLocaleString('ar-EG', { minimumFractionDigits: 0, maximumFractionDigits: 2 });
@@ -294,10 +292,7 @@ export function registerInventoryHandlers() {
           .header h1 { margin: 0; font-size: 24px; color: #000; }
           .header .sub { margin: 5px 0 0 0; font-size: 14px; color: #333; }
           .date-range { text-align: right; font-size: 12px; color: #333; margin-bottom: 20px; }
-          .summary-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 30px; }
-          .summary-card { border: 1px solid #999; padding: 15px; text-align: center; }
-          .summary-card .label { font-size: 11px; color: #444; margin-bottom: 5px; font-weight: bold; }
-          .summary-card .value { font-size: 18px; font-weight: 900; color: #000; }
+          .valuation-summary { border: 1px solid #999; padding: 12px; margin-bottom: 20px; display: flex; justify-content: space-between; gap: 12px; font-size: 14px; }
           table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 12px; }
           th { background: #000; color: #fff; padding: 10px; text-align: center; border: 1px solid #000; }
           th:first-child { text-align: right; }
@@ -317,6 +312,11 @@ export function registerInventoryHandlers() {
           <strong>الفترة:</strong> 
           ${filters?.from ? `من ${filters.from}` : 'البداية'} 
           ${filters?.to ? `إلى ${filters.to}` : 'اليوم'}
+        </div>
+
+        <div class="valuation-summary">
+          <span>إجمالي القيمة التقديرية للمخزون</span>
+          <strong>${formatNum(summary.total_valuation)} ج.م</strong>
         </div>
 
         ${items.some(i => i.has_manual_override) ? '<div class="legend">✏️ = كمية يدوية مُعدَّلة</div>' : ''}
